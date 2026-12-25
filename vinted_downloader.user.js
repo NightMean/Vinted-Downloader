@@ -153,6 +153,16 @@
         return null;
     }
 
+    // Helper: Page data can contain raw seller text, so only accept URLs on Vinted's image hosts
+    function isVintedImageUrl(url) {
+        try {
+            const { protocol, hostname } = new URL(url);
+            return protocol === 'https:' && hostname.endsWith('.vinted.net');
+        } catch (e) {
+            return false;
+        }
+    }
+
     // Helper: Get all photo URLs of this listing from the page data, or null if they are not there
     function getPhotoUrlsFromPageData(knownUrl) {
         const data = getPageData();
@@ -162,7 +172,7 @@
             try {
                 const urls = parseArrayAt(data, at + key.length)?.map(photo => photo.url);
                 // The page also embeds other listings; ours is the one with the photo that is on screen
-                if (urls?.includes(knownUrl) && urls.every(Boolean)) return urls;
+                if (urls?.includes(knownUrl) && urls.every(isVintedImageUrl)) return urls;
             } catch (e) {
                 console.warn('Vinted Downloader: Skipped an unreadable photo list', e);
             }
@@ -186,9 +196,13 @@
     // Helper: Convert Image URL to JPG Data Blob
     function fetchAndConvertImage(url) {
         return new Promise((resolve, reject) => {
+            if (!isVintedImageUrl(url)) {
+                return reject(new Error('Unexpected image address'));
+            }
             GM_xmlhttpRequest({
                 method: 'GET',
                 url: url,
+                anonymous: true, // Photos are public, so do not send cookies
                 responseType: 'blob',
                 onload: function (response) {
                     if (response.status !== 200) {
