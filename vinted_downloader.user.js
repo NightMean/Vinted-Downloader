@@ -1,18 +1,18 @@
 // ==UserScript==
 // @name         Vinted - Image Downloader
 // @namespace    http://tampermonkey.net/
-// @version      1.0.1
+// @version      1.1.0
 // @description  Downloads item images from Vinted listings as JPG. Includes a "Download All" ZIP button and individual save buttons.
 // @author       NightMean
-// @match        *://*.vinted.sk/items/*
-// @match        *://*.vinted.cz/items/*
-// @match        *://*.vinted.pl/items/*
-// @match        *://*.vinted.at/items/*
-// @match        *://*.vinted.de/items/*
-// @match        *://*.vinted.com/items/*
-// @match        *://*.vinted.co.uk/items/*
-// @match        *://*.vinted.fr/items/*
-// @match        *://*.vinted.nl/items/*
+// @match        *://*.vinted.sk/*
+// @match        *://*.vinted.cz/*
+// @match        *://*.vinted.pl/*
+// @match        *://*.vinted.at/*
+// @match        *://*.vinted.de/*
+// @match        *://*.vinted.com/*
+// @match        *://*.vinted.co.uk/*
+// @match        *://*.vinted.fr/*
+// @match        *://*.vinted.nl/*
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=vinted.com
 // @require      https://cdn.jsdelivr.net/npm/fflate@0.8.2/umd/index.js
 // @require      https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js
@@ -27,9 +27,8 @@
     // Basic styling for the buttons
     GM_addStyle(`
         .vinted-dl-all-btn {
-            position: fixed;
-            bottom: 20px;
-            right: 20px;
+            display: block;
+            margin-top: 16px;
             background-color: #007782; /* Vinted signature teal */
             color: white;
             border: none;
@@ -38,9 +37,16 @@
             font-size: 16px;
             font-weight: 600;
             cursor: pointer;
+            transition: background-color 0.2s, transform 0.1s;
+        }
+        /* Used only when the category links are missing */
+        .vinted-dl-all-btn.vinted-dl-floating {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            margin: 0;
             box-shadow: 0 4px 6px rgba(0,0,0,0.1);
             z-index: 9999;
-            transition: background-color 0.2s, transform 0.1s;
         }
         .vinted-dl-all-btn:hover {
             background-color: #005f68;
@@ -73,6 +79,34 @@
             background-color: #007782;
             color: white;
         }
+
+        .vinted-dl-card-btn {
+            position: absolute;
+            bottom: 8px;
+            left: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 32px;
+            height: 32px;
+            padding: 0;
+            background-color: white;
+            color: #007782;
+            border: none;
+            border-radius: 50%;
+            cursor: pointer;
+            z-index: 2;
+            transition: background-color 0.2s, color 0.2s;
+        }
+        .vinted-dl-card-btn:hover {
+            background-color: #007782;
+            color: white;
+        }
+        .vinted-dl-card-btn:disabled {
+            background-color: #7abcc2;
+            color: white;
+            cursor: progress;
+        }
     `);
 
     // Helper: Safely generate valid filename stripping diacritics
@@ -86,11 +120,11 @@
         return clean;
     }
 
-    // Helper: Extract metadata (Brand and Item Name) from JSON-LD
-    function getItemMetadata() {
+    // Helper: Extract metadata (brand, item name and front photo URL) from a listing page's JSON-LD
+    function getItemMetadata(page = document) {
         let meta = { brand: 'Vinted', name: 'Item' };
         try {
-            const scripts = document.querySelectorAll('script[type="application/ld+json"]');
+            const scripts = page.querySelectorAll('script[type="application/ld+json"]');
             for (let script of scripts) {
                 const data = JSON.parse(script.textContent);
                 // Look for the Product schema
@@ -99,7 +133,8 @@
                     const name = data.name || 'Item';
                     meta = {
                         brand: sanitizeFilename(brand),
-                        name: sanitizeFilename(name)
+                        name: sanitizeFilename(name),
+                        frontPhotoUrl: [data.image].flat()[0]
                     };
                     return meta;
                 }
@@ -109,13 +144,15 @@
         }
 
         // Fallback
-        const h1 = document.querySelector('h1');
+        const h1 = page.querySelector('h1');
         if (h1) meta.name = sanitizeFilename(h1.innerText);
         return meta;
     }
 
     // Vinted hashes its CSS class names on every build, so only data-testid attributes are safe to select on.
     const GRID_IMAGES = 'img[data-testid^="item-photo-"]';
+    const BREADCRUMB = '[data-testid="breadcrumb"]';
+    const CARD_LINKS = 'a[data-testid$="--overlay-link"][href*="/items/"]';
     const LIGHTBOX = '[data-testid="image-carousel"]';
     const LIGHTBOX_IMAGES = 'img[data-testid^="image-carousel-image"]';
     const LIGHTBOX_SHOWN_IMAGE = 'img[data-testid="image-carousel-image-shown"]';
@@ -240,9 +277,8 @@
     }
 
     // Download Single Image
-    async function downloadSingleImage(url, index) {
+    async function downloadSingleImage(url, index, meta = getItemMetadata()) {
         try {
-            const meta = getItemMetadata();
             const fileName = `${meta.brand} - ${meta.name} ${index}.jpg`;
 
             const jpgBlob = await fetchAndConvertImage(url);
@@ -251,6 +287,23 @@
             console.error('Vinted Downloader: Failed to save the image.', e);
             alert(`Vinted Downloader: Failed to save the image. Error: ${e.message}`);
         }
+    }
+
+    // Download the front photo of a listing card. The card has only a small preview, and URLs are
+    // signed per size, so the full-size URL must come from the listing page.
+    async function downloadFrontImage(itemUrl) {
+        let meta;
+        try {
+            const response = await fetch(itemUrl, { signal: AbortSignal.timeout(20000) });
+            if (!response.ok) throw new Error(`Failed to open the listing (HTTP ${response.status})`);
+            meta = getItemMetadata(new DOMParser().parseFromString(await response.text(), 'text/html'));
+            if (!meta.frontPhotoUrl) throw new Error('No front photo found in the listing');
+        } catch (e) {
+            console.error('Vinted Downloader: Failed to read the listing.', e);
+            alert(`Vinted Downloader: Failed to save the image. Error: ${e.message}`);
+            return;
+        }
+        await downloadSingleImage(meta.frontPhotoUrl, 1, meta);
     }
 
     // Download All Images as ZIP (Synchronous via fflate to bypass CSP)
@@ -333,33 +386,96 @@
         container.appendChild(btn);
     }
 
-    // Main UI Injection
-    function injectUI() {
-        // Prevent double injection
-        if (document.querySelector('.vinted-dl-all-btn')) return;
+    // Inject a download button into the free corner of each listing card
+    function injectCardButtons() {
+        document.querySelectorAll(CARD_LINKS).forEach(link => {
+            const container = link.parentElement;
+            if (container.querySelector(':scope > .vinted-dl-card-btn')) return;
 
-        // "Download All" button
-        const dlAllBtn = document.createElement('button');
-        dlAllBtn.className = 'vinted-dl-all-btn';
-        dlAllBtn.innerText = 'Download All Images';
-        dlAllBtn.addEventListener('click', downloadAllAsZip);
-        document.body.appendChild(dlAllBtn);
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'vinted-dl-card-btn';
+            btn.title = 'Save front photo as JPG';
+            btn.setAttribute('aria-label', btn.title);
+            btn.innerHTML = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v8M4.5 7 8 10.5 11.5 7M2.5 13.5h11"/></svg>';
+
+            btn.addEventListener('click', async (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                btn.disabled = true;
+                try {
+                    await downloadFrontImage(link.href);
+                } finally {
+                    btn.disabled = false;
+                }
+            });
+
+            container.appendChild(btn);
+        });
     }
 
-    // Since Vinted uses React/SPA, we observe DOM mutations to inject buttons when new images load
+    // Inject the "Download All" button below the category links of a listing
+    function injectDownloadAllButton() {
+        let btn = document.querySelector('.vinted-dl-all-btn');
+        if (!/^\/items\/\d+[^/]*\/?$/.test(location.pathname)) {
+            btn?.remove();
+            return;
+        }
+
+        if (!btn) {
+            btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'vinted-dl-all-btn';
+            btn.innerText = 'Download All Images';
+            btn.addEventListener('click', downloadAllAsZip);
+        }
+
+        const categories = document.querySelector(BREADCRUMB)?.closest('ul')?.parentElement;
+        const target = categories || document.body;
+        if (btn.parentElement !== target) {
+            btn.classList.toggle('vinted-dl-floating', !categories);
+            target.appendChild(btn);
+        }
+    }
+
+    function injectUI() {
+        injectDownloadAllButton();
+        injectSingleSaveButton();
+        injectCardButtons();
+    }
+
+    // Since Vinted uses React/SPA, we observe DOM mutations to inject buttons when new content loads
+    let injectionScheduled = false;
     const observer = new MutationObserver(() => {
-        // Throttle slightly to avoid processing too often
+        if (injectionScheduled) return;
+        injectionScheduled = true;
         requestAnimationFrame(() => {
+            injectionScheduled = false;
             injectUI();
-            injectSingleSaveButton();
         });
     });
 
-    observer.observe(document.body, { childList: true, subtree: true });
+    // React marks an element with a "__reactFiber$..." key when it takes the element over
+    function isReactReady() {
+        const element = document.querySelector(`${BREADCRUMB}, ${CARD_LINKS}`);
+        return !!element && Object.keys(element).some(key => key.startsWith('__reactFiber$'));
+    }
 
-    // Initial injection attempt
-    window.addEventListener('load', injectUI);
-    // Also try immediately in case the page is already loaded
-    setTimeout(injectUI, 1000);
+    // React discards and rebuilds the page if its elements change before it takes over, so wait for it.
+    // Some userscript managers hide React's marker, so start anyway a few seconds after the page load.
+    const POLL_MS = 250;
+    const SETTLE_MS = 500;
+    const MAX_WAIT_AFTER_LOAD_MS = 3000;
+    let waitedAfterLoad = 0;
+    const readyTimer = setInterval(() => {
+        if (document.readyState === 'complete') waitedAfterLoad += POLL_MS;
+        if (!isReactReady() && waitedAfterLoad < MAX_WAIT_AFTER_LOAD_MS) return;
+
+        clearInterval(readyTimer);
+        setTimeout(() => {
+            observer.observe(document.body, { childList: true, subtree: true });
+            injectUI();
+        }, SETTLE_MS);
+    }, POLL_MS);
 
 })();

@@ -10,7 +10,8 @@ A Tampermonkey userscript for Vinted that enables you to download all high-resol
 
 ## Features
 
--   **Download All as ZIP**: Easily download every photo on an item listing bundled into a single `.zip` file
+-   **Download All as ZIP**: Easily download every photo on an item listing bundled into a single `.zip` file, with the button below the category links
+-   **Front Photo Download**: Each listing card in search results, on the home page and on profiles has a button that saves its front photo in full size
 -   **Single Image Download**: Each photo has a "Save JPG" button after clicking on it, directly overlaying the top-left of the fullscreen image
 -   **Automatic Conversion**: All images are automatically converted from `.webp` to `.jpg` instantly in your browser before saving
 -   **Smart Naming**: Your files are intelligently named using the clean format: `{Brand_Name} - {Item_Name} {Image_Index}.jpg` with safe spacing and invalid characters stripped away
@@ -39,7 +40,7 @@ Works on all regional Vinted domains, including but not limited to:
 
 2.  Click **[Install here](https://raw.githubusercontent.com/NightMean/Vinted-Downloader/main/vinted_downloader.user.js)** 
 3.  Confirm the installation in your Userscript manager.
-4.  Open any Vinted item listing and enjoy!
+4.  Open Vinted and enjoy!
 
 ## How it Works
 
