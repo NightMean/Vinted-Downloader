@@ -37,7 +37,7 @@ Works on all regional Vinted domains, including but not limited to:
     -   [Violentmonkey](https://violentmonkey.github.io/)
     -   [Greasemonkey](https://www.greasespot.net/)
 
-2.  Click **[Install here](https://raw.githubusercontent.com/NightMean/Vinted_Downloader/main/vinted_downloader.user.js)** 
+2.  Click **[Install here](https://raw.githubusercontent.com/NightMean/Vinted-Downloader/main/vinted_downloader.user.js)** 
 3.  Confirm the installation in your Userscript manager.
 4.  Open any Vinted item listing and enjoy!
 
