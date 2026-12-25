@@ -60,27 +60,7 @@
             transform: none;
         }
         
-        .vinted-save-single-btn {
-            position: absolute;
-            top: 10px;
-            left: 10px;
-            background-color: rgba(255, 255, 255, 0.9);
-            color: #007782;
-            border: 1px solid #007782;
-            border-radius: 4px;
-            padding: 6px 10px;
-            font-size: 12px;
-            font-weight: bold;
-            cursor: pointer;
-            z-index: 100;
-            transition: background-color 0.2s;
-        }
-        .vinted-save-single-btn:hover {
-            background-color: #007782;
-            color: white;
-        }
-
-        .vinted-dl-card-btn {
+        .vinted-dl-icon-btn {
             position: absolute;
             bottom: 8px;
             left: 8px;
@@ -98,11 +78,11 @@
             z-index: 2;
             transition: background-color 0.2s, color 0.2s;
         }
-        .vinted-dl-card-btn:hover {
+        .vinted-dl-icon-btn:hover {
             background-color: #007782;
             color: white;
         }
-        .vinted-dl-card-btn:disabled {
+        .vinted-dl-icon-btn:disabled {
             background-color: #7abcc2;
             color: white;
             cursor: progress;
@@ -343,7 +323,7 @@
                 saveAs(zipBlob, `${folderName}.zip`);
 
                 if (mayBeIncomplete) {
-                    alert(`Vinted Downloader: Only the ${urls.length} photos shown on the page were saved. If the listing has more, open a photo and use "Save JPG" for the rest.`);
+                    alert(`Vinted Downloader: Only the ${urls.length} photos shown on the page were saved. If the listing has more, open a photo and save the rest one by one.`);
                 }
 
             } catch (e) {
@@ -356,23 +336,39 @@
         }
     }
 
-    // Inject a "Save" button into the fullscreen lightbox
-    function injectSingleSaveButton() {
-        const lightbox = document.querySelector(LIGHTBOX);
-        if (!lightbox || lightbox.querySelector('.vinted-save-single-btn')) return;
-
-        // All photos share one container and only the current one is visible
-        const container = lightbox.querySelector(LIGHTBOX_IMAGES)?.parentElement;
-        if (!container) return;
+    // Add a round download button to the bottom left corner of a photo, unless it is already there
+    function addIconButton(container, title, onClick) {
+        if (container.querySelector(':scope > .vinted-dl-icon-btn')) return;
 
         const btn = document.createElement('button');
-        btn.className = 'vinted-save-single-btn';
-        btn.innerText = 'Save JPG';
+        btn.type = 'button';
+        btn.className = 'vinted-dl-icon-btn';
+        btn.title = title;
+        btn.setAttribute('aria-label', title);
+        btn.innerHTML = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v8M4.5 7 8 10.5 11.5 7M2.5 13.5h11"/></svg>';
 
-        btn.addEventListener('click', (e) => {
+        btn.addEventListener('click', async (e) => {
             e.preventDefault();
             e.stopPropagation();
+            btn.disabled = true;
+            try {
+                await onClick();
+            } finally {
+                btn.disabled = false;
+            }
+        });
 
+        container.appendChild(btn);
+    }
+
+    // Inject a download button into the fullscreen lightbox
+    function injectSingleSaveButton() {
+        const lightbox = document.querySelector(LIGHTBOX);
+        // All photos share one container and only the current one is visible
+        const container = lightbox?.querySelector(LIGHTBOX_IMAGES)?.parentElement;
+        if (!container) return;
+
+        addIconButton(container, 'Save this photo as JPG', async () => {
             // Look up the photo on click, because the user can move between photos
             const images = Array.from(lightbox.querySelectorAll(LIGHTBOX_IMAGES));
             const shown = lightbox.querySelector(LIGHTBOX_SHOWN_IMAGE);
@@ -380,37 +376,14 @@
                 alert('Vinted Downloader: Could not find the current photo. Vinted might have changed their page structure.');
                 return;
             }
-            downloadSingleImage(shown.src, images.indexOf(shown) + 1);
+            await downloadSingleImage(shown.src, images.indexOf(shown) + 1);
         });
-
-        container.appendChild(btn);
     }
 
     // Inject a download button into the free corner of each listing card
     function injectCardButtons() {
         document.querySelectorAll(CARD_LINKS).forEach(link => {
-            const container = link.parentElement;
-            if (container.querySelector(':scope > .vinted-dl-card-btn')) return;
-
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = 'vinted-dl-card-btn';
-            btn.title = 'Save front photo as JPG';
-            btn.setAttribute('aria-label', btn.title);
-            btn.innerHTML = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v8M4.5 7 8 10.5 11.5 7M2.5 13.5h11"/></svg>';
-
-            btn.addEventListener('click', async (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                btn.disabled = true;
-                try {
-                    await downloadFrontImage(link.href);
-                } finally {
-                    btn.disabled = false;
-                }
-            });
-
-            container.appendChild(btn);
+            addIconButton(link.parentElement, 'Save front photo as JPG', () => downloadFrontImage(link.href));
         });
     }
 

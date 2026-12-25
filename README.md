@@ -12,7 +12,7 @@ A Tampermonkey userscript for Vinted that enables you to download all high-resol
 
 -   **Download All as ZIP**: Easily download every photo on an item listing bundled into a single `.zip` file, with the button below the category links
 -   **Front Photo Download**: Each listing card in search results, on the home page and on profiles has a button that saves its front photo in full size
--   **Single Image Download**: Each photo has a "Save JPG" button after clicking on it, directly overlaying the top-left of the fullscreen image
+-   **Single Image Download**: Open a photo and use the round download button in its bottom-left corner
 -   **Automatic Conversion**: All images are automatically converted from `.webp` to `.jpg` instantly in your browser before saving
 -   **Smart Naming**: Your files are intelligently named using the clean format: `{Brand_Name} - {Item_Name} {Image_Index}.jpg` with safe spacing and invalid characters stripped away
 -   **Robust Error Handling**: If Vinted alters their DOM or image CDNs, the script will alert you with explicit error messages
