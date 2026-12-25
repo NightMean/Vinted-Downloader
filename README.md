@@ -45,7 +45,7 @@ Works on all regional Vinted domains, including but not limited to:
 
 The script leverages the `application/ld+json` structured data provided securely by Vinted to ensure accurate naming of your downloads based on the item's brand and title.
 
-For downloads, it intercepts image URLs directly from the DOM, upgrades them to full resolution (`/f800/`), and pipes the data into an invisible HTML5 `<canvas>`. The `<canvas>` is then used to convert the raw pixel data into a highly compatible `image/jpeg` Blob using the browser's native capabilities, entirely bypassing Vinted's CDN limitations.
+For downloads, it reads the full list of photo URLs from the data Vinted embeds in the page (falling back to the photos shown on the page), and pipes the data into an invisible HTML5 `<canvas>`. The `<canvas>` is then used to convert the raw pixel data into a highly compatible `image/jpeg` Blob using the browser's native capabilities, entirely bypassing Vinted's CDN limitations.
 
 ## Todo
 - [x] Basic support of downloading single image listings

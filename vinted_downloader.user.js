@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Vinted - Image Downloader
 // @namespace    http://tampermonkey.net/
-// @version      1.0
+// @version      1.0.1
 // @description  Downloads item images from Vinted listings as JPG. Includes a "Download All" ZIP button and individual save buttons.
 // @author       NightMean
 // @match        *://*.vinted.sk/items/*
@@ -18,6 +18,7 @@
 // @require      https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js
 // @grant        GM_xmlhttpRequest
 // @grant        GM_addStyle
+// @connect      vinted.net
 // ==/UserScript==
 
 (function () {
@@ -113,21 +114,73 @@
         return meta;
     }
 
-    // Helper: Get all image URLs and upscale them
-    function getImageUrls() {
-        const images = Array.from(document.querySelectorAll('.item-thumbnail img, .item-main-image img'));
-        const urls = new Set();
+    // Vinted hashes its CSS class names on every build, so only data-testid attributes are safe to select on.
+    const GRID_IMAGES = 'img[data-testid^="item-photo-"]';
+    const LIGHTBOX = '[data-testid="image-carousel"]';
+    const LIGHTBOX_IMAGES = 'img[data-testid^="image-carousel-image"]';
+    const LIGHTBOX_SHOWN_IMAGE = 'img[data-testid="image-carousel-image-shown"]';
+    // The page shows at most this many photos; the rest are behind a "+ N" overlay
+    const GRID_LIMIT = 5;
 
-        images.forEach(img => {
-            const src = img.src || img.getAttribute('data-src');
-            if (src) {
-                // Upscale to high resolution (f800 is the standard max full size on Vinted)
-                const fullResUrl = src.replace(/\/f[0-9]+\//, '/f800/');
-                urls.add(fullResUrl);
+    // Helper: Join the Next.js data chunks that Vinted embeds in inline scripts
+    function getPageData() {
+        let data = '';
+        for (const script of document.scripts) {
+            const match = script.textContent.match(/^self\.__next_f\.push\((\[.*\])\)\s*;?\s*$/s);
+            if (!match) continue;
+            try {
+                const chunk = JSON.parse(match[1])[1];
+                if (typeof chunk === 'string') data += chunk;
+            } catch (e) {
+                console.warn('Vinted Downloader: Skipped an unreadable page data chunk', e);
             }
-        });
+        }
+        return data;
+    }
 
-        return Array.from(urls);
+    // Helper: Parse the JSON array that starts at the given position
+    function parseArrayAt(text, start) {
+        const tokens = /"(?:[^"\\]|\\.)*"|[[\]]/g;
+        tokens.lastIndex = start;
+        let depth = 0;
+        let token;
+        while ((token = tokens.exec(text))) {
+            if (token[0] === '[') depth++;
+            if (token[0] === ']' && --depth === 0) {
+                return JSON.parse(text.slice(start, tokens.lastIndex));
+            }
+        }
+        return null;
+    }
+
+    // Helper: Get all photo URLs of this listing from the page data, or null if they are not there
+    function getPhotoUrlsFromPageData(knownUrl) {
+        const data = getPageData();
+        const key = '"photos":';
+        let at = -1;
+        while ((at = data.indexOf(`${key}[`, at + 1)) !== -1) {
+            try {
+                const urls = parseArrayAt(data, at + key.length)?.map(photo => photo.url);
+                // The page also embeds other listings; ours is the one with the photo that is on screen
+                if (urls?.includes(knownUrl) && urls.every(Boolean)) return urls;
+            } catch (e) {
+                console.warn('Vinted Downloader: Skipped an unreadable photo list', e);
+            }
+        }
+        return null;
+    }
+
+    // Helper: Get all image URLs. Each URL is signed for its exact size, so it must be used unchanged.
+    function getImageUrls() {
+        const gridUrls = Array.from(document.querySelectorAll(GRID_IMAGES), img => img.src);
+        const lightboxUrls = Array.from(document.querySelectorAll(`${LIGHTBOX} ${LIGHTBOX_IMAGES}`), img => img.src);
+
+        const pageDataUrls = getPhotoUrlsFromPageData(gridUrls[0]);
+        const urls = pageDataUrls || (lightboxUrls.length ? lightboxUrls : gridUrls);
+        return {
+            urls: Array.from(new Set(urls)),
+            mayBeIncomplete: !pageDataUrls && !lightboxUrls.length && gridUrls.length >= GRID_LIMIT
+        };
     }
 
     // Helper: Convert Image URL to JPG Data Blob
@@ -139,7 +192,7 @@
                 responseType: 'blob',
                 onload: function (response) {
                     if (response.status !== 200) {
-                        return reject(new Error('Failed to download image'));
+                        return reject(new Error(`Failed to download image (HTTP ${response.status})`));
                     }
 
                     const blob = response.response;
@@ -167,7 +220,7 @@
                     const imageUrl = urlCreator.createObjectURL(blob);
                     img.src = imageUrl;
                 },
-                onerror: reject
+                onerror: () => reject(new Error('Failed to download image (network error or blocked by the userscript manager)'))
             });
         });
     }
@@ -194,7 +247,7 @@
             btn.innerText = 'Preparing...';
 
             try {
-                const urls = getImageUrls();
+                const { urls, mayBeIncomplete } = getImageUrls();
                 if (urls.length === 0) {
                     alert('Vinted Downloader: No images found on this page. Vinted might have changed their page structure or image URLs.');
                     return;
@@ -222,6 +275,10 @@
                 const zipBlob = new Blob([zipped], { type: 'application/zip' });
                 saveAs(zipBlob, `${folderName}.zip`);
 
+                if (mayBeIncomplete) {
+                    alert(`Vinted Downloader: Only the ${urls.length} photos shown on the page were saved. If the listing has more, open a photo and use "Save JPG" for the rest.`);
+                }
+
             } catch (e) {
                 console.error('Vinted Downloader: Error downloading all images.', e);
                 alert(`Vinted Downloader: An error occurred while downloading the images. Error: ${e.message}`);
@@ -232,69 +289,34 @@
         }
     }
 
-    // Inject "Save" buttons onto individual images
-    function injectSingleSaveButtons() {
-        // Find all Vinted item images that haven't been processed yet
-        const allImages = document.querySelectorAll('img[src*="vinted"]:not(.vinted-dl-processed)');
+    // Inject a "Save" button into the fullscreen lightbox
+    function injectSingleSaveButton() {
+        const lightbox = document.querySelector(LIGHTBOX);
+        if (!lightbox || lightbox.querySelector('.vinted-save-single-btn')) return;
 
-        allImages.forEach((img, index) => {
-            // Check if this image is inside a fullscreen modal/lightbox
-            // Vinted creates portals at the bottom of the body, often giving them immense z-indexes or fixed positioning
-            let isModal = false;
-            // Fast native check for known overlay classes (eliminates 99% of images instantly)
-            const modalWrapper = img.closest('.image-carousel, [data-testid="image-carousel"], [role="dialog"], .modal, .lightbox, .overlay');
+        // All photos share one container and only the current one is visible
+        const container = lightbox.querySelector(LIGHTBOX_IMAGES)?.parentElement;
+        if (!container) return;
 
-            if (modalWrapper) {
-                isModal = true;
-            } else {
-                // Fallback check: Only check immediate parents for fixed overlay if classes missed
-                let current = img.parentElement;
-                let depth = 0;
-                while (current && current !== document.body && depth < 4) {
-                    const style = window.getComputedStyle(current);
-                    const zIndex = parseInt(style.zIndex, 10);
-                    if ((style.position === 'fixed' || style.position === 'absolute') && zIndex > 50) {
-                        isModal = true;
-                        break;
-                    }
-                    current = current.parentElement;
-                    depth++;
-                }
+        const btn = document.createElement('button');
+        btn.className = 'vinted-save-single-btn';
+        btn.innerText = 'Save JPG';
+
+        btn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+
+            // Look up the photo on click, because the user can move between photos
+            const images = Array.from(lightbox.querySelectorAll(LIGHTBOX_IMAGES));
+            const shown = lightbox.querySelector(LIGHTBOX_SHOWN_IMAGE);
+            if (!shown) {
+                alert('Vinted Downloader: Could not find the current photo. Vinted might have changed their page structure.');
+                return;
             }
-
-            // Only add individual save buttons if we're in the zoomed-in view
-            if (!isModal) return;
-
-            // Mark image to avoid processing it repeatedly across iterations
-            img.classList.add('vinted-dl-processed');
-
-            const container = img.closest('figure') || img.parentElement;
-            if (!container) return;
-
-            // Avoid duplicate buttons in this container
-            if (container.querySelector('.vinted-save-single-btn')) return;
-
-            const btn = document.createElement('button');
-            btn.className = 'vinted-save-single-btn';
-            btn.innerText = 'Save JPG';
-
-            btn.addEventListener('click', (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-
-                const src = img.src || img.getAttribute('data-src');
-                if (src) {
-                    // Always try to fetch f800 size
-                    const fullResUrl = src.replace(/\/f[0-9]+\//, '/f800/');
-                    downloadSingleImage(fullResUrl, Math.floor(Math.random() * 1000));
-                }
-            });
-
-            if (window.getComputedStyle(container).position === 'static') {
-                container.style.position = 'relative';
-            }
-            container.appendChild(btn);
+            downloadSingleImage(shown.src, images.indexOf(shown) + 1);
         });
+
+        container.appendChild(btn);
     }
 
     // Main UI Injection
@@ -308,9 +330,6 @@
         dlAllBtn.innerText = 'Download All Images';
         dlAllBtn.addEventListener('click', downloadAllAsZip);
         document.body.appendChild(dlAllBtn);
-
-        // Inject individual buttons
-        injectSingleSaveButtons();
     }
 
     // Since Vinted uses React/SPA, we observe DOM mutations to inject buttons when new images load
@@ -318,7 +337,7 @@
         // Throttle slightly to avoid processing too often
         requestAnimationFrame(() => {
             injectUI();
-            injectSingleSaveButtons();
+            injectSingleSaveButton();
         });
     });
 
